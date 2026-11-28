@@ -307,7 +307,7 @@ export default function AdminMessagesPage() {
             )}
           </h2>
           {sentMessages.length === 0 ? (
-            <p style={{ color: "#f1f1f1", fontSize: "0.9rem" }}>No messages sent yet.</p>
+            <p style={{ color: "#f1f1f1", fontSize: "0.9rem" }}>No messages yet.</p>
           ) : (
             sentMessages.map((msg) => {
               const fromDriver = msg.senderRole === "driver";

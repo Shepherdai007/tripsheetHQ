@@ -173,7 +173,8 @@ export default function DashboardPage() {
             <button
               onClick={() => router.push("/messages")}
               style={{ position: "relative", padding: "0.5rem 0.75rem", backgroundColor: "rgba(255,255,255,0.85)", border: "none", borderRadius: "4px", cursor: "pointer", fontSize: "1.1rem" }}
-              aria-label="Messages"
+              aria-label="Message dispatch"
+              title="Message dispatch"
             >
               💬
               {messages.filter((m) => !m.readAt && m.senderRole !== "driver").length > 0 && (

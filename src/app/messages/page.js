@@ -14,7 +14,7 @@ export default function MessagesPage() {
   const [loading, setLoading] = useState(true);
   const [myName, setMyName] = useState("");
   const [myCompanyId, setMyCompanyId] = useState(null);
-  const [replyText, setReplyText] = useState("");
+  const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
@@ -76,18 +76,17 @@ export default function MessagesPage() {
     }
   };
 
-  const handleReplySend = async (e) => {
+  const handleSend = async (e) => {
     e.preventDefault();
     setError("");
 
     const user = auth.currentUser;
-    if (!replyText.trim() || !user) return;
+    const text = messageText.trim();
+    if (!text || !user) return;
 
     setSending(true);
     try {
-      const text = replyText.trim();
-
-      const savedMessage = await addDoc(collection(db, "messages"), {
+      const message = {
         driverId: user.uid,
         driverName: myName,
         companyId: myCompanyId,
@@ -95,11 +94,15 @@ export default function MessagesPage() {
         senderRole: "driver",
         senderUid: user.uid,
         createdAt: new Date().toISOString(),
-      });
+      };
+      const savedMessage = await addDoc(collection(db, "messages"), message);
 
-      setReplyText("");
-      await notifyMessage(user, savedMessage.id);
-      await loadMessages(user.uid);
+      setMessages((current) => [...current, { ...message, id: savedMessage.id }]);
+      setMessageText("");
+      await Promise.all([
+        notifyMessage(user, savedMessage.id),
+        loadMessages(user.uid).catch(() => console.error("Could not refresh dispatch messages.")),
+      ]);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -201,7 +204,7 @@ export default function MessagesPage() {
               border: "1px solid rgba(255,255,255,0.15)",
             }}
           >
-            <p style={{ color: "#ddd" }}>No messages yet.</p>
+            <p style={{ color: "#ddd" }}>No messages yet. Your conversation with dispatch will appear here.</p>
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "1.5rem" }}>
@@ -260,7 +263,7 @@ export default function MessagesPage() {
 
         <BillingGate>
         <form
-          onSubmit={handleReplySend}
+          onSubmit={handleSend}
           style={{
             backgroundColor: "rgba(20,20,20,0.55)",
             backdropFilter: "blur(6px)",
@@ -270,15 +273,16 @@ export default function MessagesPage() {
             border: "1px solid rgba(255,255,255,0.15)",
           }}
         >
-          <label style={{ display: "block", marginBottom: "0.4rem", fontSize: "0.85rem", color: "#ddd" }}>
-            Reply to dispatch
+          <label htmlFor="dispatch-message" style={{ display: "block", marginBottom: "0.4rem", fontSize: "0.85rem", color: "#ddd" }}>
+            Message dispatch
           </label>
           <textarea
+            id="dispatch-message"
             maxLength={4000}
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
+            value={messageText}
+            onChange={(e) => setMessageText(e.target.value)}
             rows={3}
-            placeholder="Type a message..."
+            placeholder="Write a message to dispatch…"
             style={{
               width: "100%",
               padding: "0.6rem",
@@ -292,10 +296,10 @@ export default function MessagesPage() {
               resize: "vertical",
             }}
           />
-          {error && <p style={{ color: "#ff9b9b", fontSize: "0.85rem", marginBottom: "0.75rem" }}>{error}</p>}
+          {error && <p role="alert" style={{ color: "#ff9b9b", fontSize: "0.85rem", marginBottom: "0.75rem" }}>{error}</p>}
           <button
             type="submit"
-            disabled={sending || !replyText.trim()}
+            disabled={sending || !messageText.trim()}
             style={{
               width: "100%",
               padding: "0.7rem",
@@ -306,7 +310,7 @@ export default function MessagesPage() {
               fontSize: "0.95rem",
               fontWeight: "600",
               cursor: sending ? "default" : "pointer",
-              opacity: sending || !replyText.trim() ? 0.7 : 1,
+              opacity: sending || !messageText.trim() ? 0.7 : 1,
             }}
           >
             {sending ? "Sending..." : "Send"}
