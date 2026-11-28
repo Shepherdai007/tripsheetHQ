@@ -19,6 +19,11 @@
     "resend": "^6.19.0",
     "stripe": "^22.5.0"
   },
+  "overrides": {
+    "jwks-rsa": {
+      "jose": "5.10.0"
+    }
+  },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "eslint": "^9",
