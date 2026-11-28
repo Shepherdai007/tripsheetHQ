@@ -3,9 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { createUserWithEmailAndPassword } from "firebase/auth";
-import { doc, setDoc, collection, query, where, getDocs } from "firebase/firestore";
-import { auth, db } from "@/lib/firebase";
+import { signupAccount } from "@/lib/account-request";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -22,31 +20,7 @@ export default function SignupPage() {
     setLoading(true);
 
     try {
-      const codeQuery = query(
-        collection(db, "companies"),
-        where("inviteCode", "==", inviteCode.trim().toUpperCase())
-      );
-      const codeSnap = await getDocs(codeQuery);
-
-      if (codeSnap.empty) {
-        setError("Invalid invite code. Check with your dispatcher.");
-        setLoading(false);
-        return;
-      }
-
-      const companyDoc = codeSnap.docs[0];
-      const companyId = companyDoc.id;
-
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
-
-      await setDoc(doc(db, "users", user.uid), {
-        name: name,
-        email: email,
-        role: "driver",
-        companyId: companyId,
-        createdAt: new Date().toISOString(),
-      });
+      await signupAccount(email, password, { kind: "driver", name, inviteCode });
 
       router.push("/dashboard");
     } catch (err) {
@@ -127,7 +101,7 @@ export default function SignupPage() {
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value)}
               required
-              placeholder="e.g. ABC123"
+              placeholder="Ask your dispatcher for the current code"
               style={{ ...inputStyle, textTransform: "uppercase" }}
             />
           </div>

@@ -5,6 +5,8 @@ import { useRouter, useParams } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { unitOf, unitLabel } from "@/lib/units";
+import { crossingOdometerError, summarizeJurisdictions } from "@/lib/jurisdictions";
 
 export default function EditTripPage() {
   const router = useRouter();
@@ -14,6 +16,7 @@ export default function EditTripPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [originalTrip, setOriginalTrip] = useState(null);
 
   const [form, setForm] = useState({
     date: "",
@@ -26,6 +29,7 @@ export default function EditTripPage() {
     deliveryCity: "",
     startOdometer: "",
     endOdometer: "",
+    distanceUnit: "km",
     notes: "",
   });
 
@@ -45,6 +49,7 @@ export default function EditTripPage() {
       }
 
       const data = tripSnap.data();
+      setOriginalTrip(data);
       setForm({
         date: data.date || "",
         trailerNumber: data.trailerNumber || "",
@@ -56,6 +61,7 @@ export default function EditTripPage() {
         deliveryCity: data.deliveryCity || "",
         startOdometer: data.startOdometer ?? "",
         endOdometer: data.endOdometer ?? "",
+        distanceUnit: unitOf(data),
         notes: data.notes || "",
       });
 
@@ -68,6 +74,8 @@ export default function EditTripPage() {
   const handleChange = (field) => (e) => {
     setForm({ ...form, [field]: e.target.value });
   };
+
+  const handleUnitChange = handleChange("distanceUnit");
 
   const totalMiles =
     form.startOdometer && form.endOdometer
@@ -82,6 +90,23 @@ export default function EditTripPage() {
       setError("Ending odometer must be greater than starting odometer.");
       return;
     }
+    const startOdometer = form.startOdometer === "" ? null : Number(form.startOdometer);
+    const endOdometer = form.endOdometer === "" ? null : Number(form.endOdometer);
+    const readingsChanged = startOdometer !== (originalTrip.startOdometer ?? null) ||
+      endOdometer !== (originalTrip.endOdometer ?? null);
+    const crossings = originalTrip.borderCrossings || [];
+    let jurisdictionUpdate = {};
+    if (readingsChanged && crossings.length) {
+      const crossingError = crossingOdometerError(crossings, form.startOdometer, form.endOdometer);
+      if (crossingError || (startOdometer == null && crossings.some(({ odometer }) => odometer != null))) {
+        setError(crossingError || "A starting odometer is required for trips with recorded border crossings.");
+        return;
+      }
+      const startingJurisdiction = originalTrip.startingJurisdiction || originalTrip.jurisdictionSummary?.[0]?.jurisdiction || "Ontario";
+      jurisdictionUpdate = {
+        jurisdictionSummary: summarizeJurisdictions(crossings, startingJurisdiction, form.startOdometer, form.endOdometer),
+      };
+    }
 
     setSaving(true);
     try {
@@ -94,9 +119,11 @@ export default function EditTripPage() {
         pickupCity: form.pickupCity,
         deliveryCustomer: form.deliveryCustomer,
         deliveryCity: form.deliveryCity,
-        startOdometer: form.startOdometer ? parseFloat(form.startOdometer) : null,
-        endOdometer: form.endOdometer ? parseFloat(form.endOdometer) : null,
+        startOdometer,
+        endOdometer,
         totalMiles: totalMiles ? parseFloat(totalMiles) : null,
+        distanceUnit: form.distanceUnit,
+        ...jurisdictionUpdate,
         notes: form.notes,
         updatedAt: new Date().toISOString(),
       });
@@ -183,16 +210,24 @@ export default function EditTripPage() {
         <div style={sectionStyle}>
           <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>Mileage</h2>
           <div style={rowStyle}>
+            <label style={labelStyle} htmlFor="distance-unit">Distance Unit</label>
+            <select id="distance-unit" value={form.distanceUnit} onChange={handleUnitChange} style={inputStyle}>
+              <option value="km">Kilometres (km)</option>
+              <option value="mi">Miles (mi)</option>
+            </select>
+            <p style={{ fontSize: "0.85rem", color: "#555" }}>This unit applies to all recorded odometer readings, including crossings.</p>
+          </div>
+          <div style={rowStyle}>
             <label style={labelStyle}>Starting Odometer</label>
-            <input type="number" value={form.startOdometer} onChange={handleChange("startOdometer")} style={inputStyle} />
+            <input type="number" min="0" step="any" value={form.startOdometer} onChange={handleChange("startOdometer")} style={inputStyle} />
           </div>
           <div style={rowStyle}>
             <label style={labelStyle}>Ending Odometer</label>
-            <input type="number" value={form.endOdometer} onChange={handleChange("endOdometer")} style={inputStyle} />
+            <input type="number" min="0" step="any" value={form.endOdometer} onChange={handleChange("endOdometer")} style={inputStyle} />
           </div>
           {totalMiles && (
             <p style={{ fontSize: "0.95rem", color: "#1a56db", fontWeight: "600" }}>
-              Total Miles: {totalMiles}
+              Total Distance: {totalMiles} {unitLabel(form.distanceUnit)}
             </p>
           )}
         </div>

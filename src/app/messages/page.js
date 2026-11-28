@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc, deleteDoc, updateDoc, addDoc, collection, query, where, getDocs } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { notifyMessage } from "@/lib/account-request";
 import BillingGate from "@/components/BillingGate";
 
 export default function MessagesPage() {
@@ -75,61 +76,30 @@ export default function MessagesPage() {
     }
   };
 
-  const notifyAdmins = async (companyIdValue, text) => {
-    try {
-      const adminsQuery = query(
-        collection(db, "users"),
-        where("role", "==", "admin"),
-        where("companyId", "==", companyIdValue)
-      );
-      const adminsSnap = await getDocs(adminsQuery);
-      const admins = adminsSnap.docs.map((d) => d.data());
-
-      await Promise.all(
-        admins
-          .filter((a) => a.fcmToken)
-          .map((a) =>
-            fetch("/api/send-notification", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                token: a.fcmToken,
-                title: `Message from ${myName || "driver"}`,
-                body: text,
-              }),
-            }).catch((err) => console.error("Push notification failed:", err))
-          )
-      );
-    } catch (err) {
-      console.error("Error notifying admins:", err);
-    }
-  };
-
   const handleReplySend = async (e) => {
     e.preventDefault();
     setError("");
 
-    if (!replyText.trim() || !auth.currentUser) return;
+    const user = auth.currentUser;
+    if (!replyText.trim() || !user) return;
 
     setSending(true);
     try {
       const text = replyText.trim();
 
-      await addDoc(collection(db, "messages"), {
-        driverId: auth.currentUser.uid,
+      const savedMessage = await addDoc(collection(db, "messages"), {
+        driverId: user.uid,
         driverName: myName,
         companyId: myCompanyId,
         text,
         senderRole: "driver",
+        senderUid: user.uid,
         createdAt: new Date().toISOString(),
       });
 
       setReplyText("");
-      await loadMessages(auth.currentUser.uid);
-
-      if (myCompanyId) {
-        await notifyAdmins(myCompanyId, text);
-      }
+      await notifyMessage(user, savedMessage.id);
+      await loadMessages(user.uid);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -304,6 +274,7 @@ export default function MessagesPage() {
             Reply to dispatch
           </label>
           <textarea
+            maxLength={4000}
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             rows={3}

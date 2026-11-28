@@ -25,6 +25,65 @@ body {
   font-family: Arial, Helvetica, sans-serif;
 }
 
+.safe-area {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.app-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 8px;
+}
+
+.app-footer-actions button {
+  min-height: 44px;
+  padding: 0 8px;
+  color: #374151;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (prefers-color-scheme: dark) {
+  .app-footer-actions button {
+    color: #d1d5db;
+  }
+}
+
+.install-dialog {
+  width: min(420px, calc(100% - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100% - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin: auto;
+  overflow: auto;
+  border-radius: 12px;
+  padding: 20px;
+  background: #0b1220;
+  color: #fff;
+  text-align: start;
+  font-size: 1rem;
+}
+
+.install-dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.install-dialog h2 {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.app-footer-actions .install-dialog button {
+  margin-top: 12px;
+  border-radius: 8px;
+  padding: 0 14px;
+  background: #f5c400;
+  color: #0b1220;
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .file-upload-btn {
   font-size: 0.9rem;
   color: #333;

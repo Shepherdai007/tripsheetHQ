@@ -7,8 +7,20 @@ import { collection, addDoc, doc, getDoc } from "firebase/firestore";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { enhanceImage } from "@/lib/imageEnhance";
 import CropTool from "@/components/CropTool";
+import CurrencySelect from "@/components/CurrencySelect";
 import { auth, db } from "@/lib/firebase";
 import BillingGate from "@/components/BillingGate";
+import { unitLabel } from "@/lib/units";
+import { deviceDistanceUnit, entryCostTotals, formatCostTotals, fuelUnits, localDateValue } from "@/lib/trip-format";
+import { crossingOdometerError, summarizeJurisdictions } from "@/lib/jurisdictions";
+
+function preferredDistanceUnit() {
+  try {
+    const saved = localStorage.getItem("tripsheet-distance-unit");
+    if (saved === "km" || saved === "mi") return saved;
+  } catch { /* Storage can be disabled. */ }
+  return deviceDistanceUnit(navigator.language);
+}
 
 export default function NewTripPage() {
   const router = useRouter();
@@ -20,7 +32,7 @@ export default function NewTripPage() {
   const [error, setError] = useState("");
 
   const [form, setForm] = useState({
-    date: new Date().toISOString().split("T")[0],
+    date: "",
     trailerNumber: "",
     proNumber: "",
     blNumber: "",
@@ -30,6 +42,8 @@ export default function NewTripPage() {
     deliveryCity: "",
     startOdometer: "",
     endOdometer: "",
+    distanceUnit: "km",
+    startingJurisdiction: "",
     notes: "",
     shiftStart: "",
     shiftEnd: "",
@@ -51,10 +65,17 @@ export default function NewTripPage() {
   const [workEntries, setWorkEntries] = useState([]);
 
   useEffect(() => {
+    let initialized = false;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
         router.push("/login");
         return;
+      }
+      if (!initialized) {
+        const date = localDateValue();
+        const distanceUnit = preferredDistanceUnit();
+        setForm((current) => ({ ...current, date: current.date || date, distanceUnit }));
+        initialized = true;
       }
       setUserId(user.uid);
       setDriverEmail(user.email || "");
@@ -69,6 +90,14 @@ export default function NewTripPage() {
     return () => unsubscribe();
   }, [router]);
 
+  const handleUnitChange = (e) => {
+    const value = e.target.value;
+    setForm((f) => ({ ...f, distanceUnit: value }));
+    try {
+      localStorage.setItem("tripsheet-distance-unit", value);
+    } catch { /* Storage can be disabled. */ }
+  };
+
   const handleChange = (field) => (e) => {
     setForm({ ...form, [field]: e.target.value });
   };
@@ -76,7 +105,7 @@ export default function NewTripPage() {
   const addFuelEntry = () => {
     setFuelEntries([
       ...fuelEntries,
-      { id: Date.now(), location: "", quantity: "", cost: "", receiptFile: null, receiptPreview: null, enhancing: false },
+      { id: Date.now(), location: "", quantity: "", quantityUnit: "", cost: "", currency: "", receiptFile: null, receiptPreview: null, enhancing: false },
     ]);
   };
 
@@ -140,7 +169,7 @@ export default function NewTripPage() {
   const addExpenseEntry = () => {
     setExpenseEntries([
       ...expenseEntries,
-      { id: Date.now(), category: "Toll", amount: "", description: "", receiptFile: null, receiptPreview: null },
+      { id: Date.now(), category: "Toll", amount: "", currency: "", description: "", receiptFile: null, receiptPreview: null },
     ]);
   };
 
@@ -204,7 +233,7 @@ export default function NewTripPage() {
   const addBorderCrossing = () => {
     setBorderCrossings([
       ...borderCrossings,
-      { id: Date.now(), jurisdiction: "Ontario", direction: "Entering US", odometer: "" },
+      { id: Date.now(), jurisdiction: "", direction: "", odometer: "" },
     ]);
   };
 
@@ -372,15 +401,8 @@ export default function NewTripPage() {
       ? (parseFloat(form.endOdometer) - parseFloat(form.startOdometer)).toFixed(1)
       : null;
 
-  const totalFuelCost = fuelEntries.reduce((sum, entry) => {
-    const cost = parseFloat(entry.cost);
-    return sum + (isNaN(cost) ? 0 : cost);
-  }, 0);
-
-  const totalExpenseCost = expenseEntries.reduce((sum, entry) => {
-    const amount = parseFloat(entry.amount);
-    return sum + (isNaN(amount) ? 0 : amount);
-  }, 0);
+  const fuelTotals = entryCostTotals(fuelEntries, "cost");
+  const expenseTotals = entryCostTotals(expenseEntries, "amount");
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -391,16 +413,14 @@ export default function NewTripPage() {
       return;
     }
 
-    if (borderCrossings.length > 0 && form.startOdometer && form.endOdometer) {
-      const startVal = parseFloat(form.startOdometer);
-      const endVal = parseFloat(form.endOdometer);
-      for (const crossing of borderCrossings) {
-        const crossingVal = parseFloat(crossing.odometer);
-        if (crossing.odometer && (crossingVal < startVal || crossingVal > endVal)) {
-          setError(`Border crossing odometer (${crossing.odometer}) must be between the starting (${form.startOdometer}) and ending (${form.endOdometer}) odometer.`);
-          return;
-        }
-      }
+    const crossingError = crossingOdometerError(borderCrossings, form.startOdometer, form.endOdometer);
+    if (crossingError) {
+      setError(crossingError);
+      return;
+    }
+    if (borderCrossings.length && (!form.startingJurisdiction.trim() || borderCrossings.some((entry) => !entry.jurisdiction.trim()))) {
+      setError("Enter the starting jurisdiction and the jurisdiction entered at each crossing.");
+      return;
     }
 
     setSaving(true);
@@ -434,35 +454,14 @@ export default function NewTripPage() {
 
       const cleanBorderCrossings = borderCrossings
         .map((entry) => ({
-          jurisdiction: entry.jurisdiction,
-          direction: entry.direction,
+          jurisdiction: entry.jurisdiction.trim(),
+          direction: entry.direction.trim(),
           odometer: entry.odometer ? parseFloat(entry.odometer) : null,
         }))
         .sort((a, b) => (a.odometer || 0) - (b.odometer || 0));
 
-      const jurisdictionSummary = [];
-      if (form.startOdometer && cleanBorderCrossings.length > 0) {
-        let prevOdometer = parseFloat(form.startOdometer);
-        let prevJurisdiction = "Ontario";
-
-        cleanBorderCrossings.forEach((crossing) => {
-          if (crossing.odometer) {
-            jurisdictionSummary.push({
-              jurisdiction: prevJurisdiction,
-              miles: (crossing.odometer - prevOdometer).toFixed(1),
-            });
-            prevOdometer = crossing.odometer;
-            prevJurisdiction = crossing.jurisdiction;
-          }
-        });
-
-        if (form.endOdometer) {
-          jurisdictionSummary.push({
-            jurisdiction: prevJurisdiction,
-            miles: (parseFloat(form.endOdometer) - prevOdometer).toFixed(1),
-          });
-        }
-      }
+      const startingJurisdiction = form.startingJurisdiction.trim();
+      const jurisdictionSummary = summarizeJurisdictions(cleanBorderCrossings, startingJurisdiction, form.startOdometer, form.endOdometer);
 
       const cleanFuelEntries = await Promise.all(
         fuelEntries.map(async (entry) => {
@@ -477,7 +476,9 @@ export default function NewTripPage() {
           return {
             location: entry.location,
             quantity: entry.quantity ? parseFloat(entry.quantity) : null,
+            quantityUnit: entry.quantity ? entry.quantityUnit : null,
             cost: entry.cost ? parseFloat(entry.cost) : null,
+            currency: entry.cost ? entry.currency : null,
             receiptUrl: receiptUrl,
           };
         })
@@ -496,6 +497,7 @@ export default function NewTripPage() {
           return {
             category: entry.category,
             amount: entry.amount ? parseFloat(entry.amount) : null,
+            currency: entry.amount ? entry.currency : null,
             description: entry.description,
             receiptUrl: receiptUrl,
           };
@@ -518,6 +520,8 @@ export default function NewTripPage() {
         startOdometer: form.startOdometer ? parseFloat(form.startOdometer) : null,
         endOdometer: form.endOdometer ? parseFloat(form.endOdometer) : null,
         totalMiles: totalMiles ? parseFloat(totalMiles) : null,
+        distanceUnit: form.distanceUnit,
+        startingJurisdiction,
         borderCrossings: cleanBorderCrossings,
         jurisdictionSummary: jurisdictionSummary,
         loadReceivedDocs: uploadedLoadReceived,
@@ -527,26 +531,15 @@ export default function NewTripPage() {
         shiftEnd: form.shiftEnd,
         totalShiftHours: totalShiftHours,
         fuelEntries: cleanFuelEntries,
-        totalFuelCost: totalFuelCost,
+        totalFuelCost: fuelTotals.size > 1 ? null : (fuelTotals.values().next().value ?? 0),
         expenseEntries: cleanExpenseEntries,
-        totalExpenseCost: totalExpenseCost,
+        totalExpenseCost: expenseTotals.size > 1 ? null : (expenseTotals.values().next().value ?? 0),
         notes: form.notes,
         status: "submitted",
         createdAt: new Date().toISOString(),
       };
 
       await addDoc(collection(db, "trips"), tripData);
-
-      try {
-        await fetch("/api/send-trip-report", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(tripData),
-        });
-      } catch (emailErr) {
-        console.error("Failed to send trip report email:", emailErr);
-      }
-
       router.push("/dashboard");
     } catch (err) {
       setError(err.message);
@@ -622,16 +615,23 @@ export default function NewTripPage() {
           <div style={sectionStyle}>
             <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>Mileage</h2>
             <div style={rowStyle}>
+              <label style={labelStyle} htmlFor="distance-unit">Distance Unit</label>
+              <select id="distance-unit" value={form.distanceUnit} onChange={handleUnitChange} style={inputStyle}>
+                <option value="km">Kilometres (km)</option>
+                <option value="mi">Miles (mi)</option>
+              </select>
+            </div>
+            <div style={rowStyle}>
               <label style={labelStyle}>Starting Odometer</label>
-              <input type="number" value={form.startOdometer} onChange={handleChange("startOdometer")} style={inputStyle} />
+              <input type="number" min="0" step="any" required={borderCrossings.length > 0} value={form.startOdometer} onChange={handleChange("startOdometer")} style={inputStyle} />
             </div>
             <div style={rowStyle}>
               <label style={labelStyle}>Ending Odometer</label>
-              <input type="number" value={form.endOdometer} onChange={handleChange("endOdometer")} style={inputStyle} />
+              <input type="number" min="0" step="any" value={form.endOdometer} onChange={handleChange("endOdometer")} style={inputStyle} />
             </div>
             {totalMiles && (
               <p style={{ fontSize: "0.95rem", color: "#1a56db", fontWeight: "600" }}>
-                Total Miles: {totalMiles}
+                Total Distance: {totalMiles} {unitLabel(form.distanceUnit)}
               </p>
             )}
           </div>
@@ -678,6 +678,12 @@ export default function NewTripPage() {
             {borderCrossings.length === 0 && (
               <p style={{ color: "#999", fontSize: "0.9rem" }}>No border crossings for this trip.</p>
             )}
+            {borderCrossings.length > 0 && (
+              <div style={rowStyle}>
+                <label style={labelStyle} htmlFor="starting-jurisdiction">Starting country, state, or province</label>
+                <input id="starting-jurisdiction" value={form.startingJurisdiction} onChange={handleChange("startingJurisdiction")} required maxLength={100} style={inputStyle} />
+              </div>
+            )}
 
             {borderCrossings.map((entry, index) => (
               <div key={entry.id} style={{ border: "1px solid #eee", borderRadius: "6px", padding: "1rem", marginBottom: "0.75rem" }}>
@@ -692,38 +698,34 @@ export default function NewTripPage() {
                   </button>
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Direction</label>
-                  <select
+                  <label style={labelStyle} htmlFor={`crossing-direction-${entry.id}`}>Direction or crossing note (optional)</label>
+                  <input
+                    id={`crossing-direction-${entry.id}`}
                     value={entry.direction}
                     onChange={(e) => updateBorderCrossing(entry.id, "direction", e.target.value)}
+                    maxLength={100}
                     style={inputStyle}
-                  >
-                    <option>Entering US</option>
-                    <option>Returning to Canada</option>
-                  </select>
+                  />
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Jurisdiction Now Entering</label>
-                  <select
+                  <label style={labelStyle} htmlFor={`crossing-jurisdiction-${entry.id}`}>Country, state, or province entered</label>
+                  <input
+                    id={`crossing-jurisdiction-${entry.id}`}
                     value={entry.jurisdiction}
                     onChange={(e) => updateBorderCrossing(entry.id, "jurisdiction", e.target.value)}
+                    required
+                    maxLength={100}
                     style={inputStyle}
-                  >
-                    <option>Ontario</option>
-                    <option>Quebec</option>
-                    <option>Michigan</option>
-                    <option>New York</option>
-                    <option>Ohio</option>
-                    <option>Pennsylvania</option>
-                    <option>Indiana</option>
-                    <option>Illinois</option>
-                    <option>Other</option>
-                  </select>
+                  />
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Odometer at Crossing</label>
+                  <label style={labelStyle} htmlFor={`crossing-odometer-${entry.id}`}>Odometer at Crossing</label>
                   <input
+                    id={`crossing-odometer-${entry.id}`}
                     type="number"
+                    min="0"
+                    step="any"
+                    required
                     value={entry.odometer}
                     onChange={(e) => updateBorderCrossing(entry.id, "odometer", e.target.value)}
                     style={inputStyle}
@@ -887,7 +889,7 @@ export default function NewTripPage() {
                   </button>
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Station, City, State</label>
+                  <label style={labelStyle}>Station and location</label>
                   <input
                     type="text"
                     value={entry.location}
@@ -896,22 +898,39 @@ export default function NewTripPage() {
                   />
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Quantity (L or G)</label>
+                  <label style={labelStyle} htmlFor={`fuel-quantity-${entry.id}`}>Quantity</label>
                   <input
+                    id={`fuel-quantity-${entry.id}`}
                     type="number"
+                    step="any"
+                    min="0"
                     value={entry.quantity}
                     onChange={(e) => updateFuelEntry(entry.id, "quantity", e.target.value)}
                     style={inputStyle}
                   />
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Total Cost ($)</label>
+                  <label style={labelStyle}>
+                    Quantity unit
+                    <select value={entry.quantityUnit} onChange={(e) => updateFuelEntry(entry.id, "quantityUnit", e.target.value)} required={entry.quantity !== ""} style={inputStyle}>
+                      <option value="">Select unit</option>
+                      {Object.entries(fuelUnits).map(([unit, label]) => <option key={unit} value={unit}>{label}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div style={rowStyle}>
+                  <label style={labelStyle} htmlFor={`fuel-cost-${entry.id}`}>Total cost</label>
                   <input
+                    id={`fuel-cost-${entry.id}`}
                     type="number"
+                    step="any"
                     value={entry.cost}
                     onChange={(e) => updateFuelEntry(entry.id, "cost", e.target.value)}
                     style={inputStyle}
                   />
+                </div>
+                <div style={rowStyle}>
+                  <CurrencySelect value={entry.currency} onChange={(e) => updateFuelEntry(entry.id, "currency", e.target.value)} required={entry.cost !== ""} style={inputStyle} labelStyle={labelStyle} />
                 </div>
                 <div style={rowStyle}>
                   <label style={labelStyle}>Receipt Photo</label>
@@ -938,9 +957,9 @@ export default function NewTripPage() {
               </div>
             ))}
 
-            {fuelEntries.length > 0 && (
+            {fuelTotals.size > 0 && (
               <p style={{ fontSize: "0.95rem", color: "#1a56db", fontWeight: "600", marginTop: "0.5rem" }}>
-                Total Fuel Cost: ${totalFuelCost.toFixed(2)}
+                Total Fuel Cost: {formatCostTotals(fuelTotals)}
               </p>
             )}
           </div>
@@ -991,13 +1010,18 @@ export default function NewTripPage() {
                   </select>
                 </div>
                 <div style={rowStyle}>
-                  <label style={labelStyle}>Amount ($)</label>
+                  <label style={labelStyle} htmlFor={`expense-amount-${entry.id}`}>Amount</label>
                   <input
+                    id={`expense-amount-${entry.id}`}
                     type="number"
+                    step="any"
                     value={entry.amount}
                     onChange={(e) => updateExpenseEntry(entry.id, "amount", e.target.value)}
                     style={inputStyle}
                   />
+                </div>
+                <div style={rowStyle}>
+                  <CurrencySelect value={entry.currency} onChange={(e) => updateExpenseEntry(entry.id, "currency", e.target.value)} required={entry.amount !== ""} style={inputStyle} labelStyle={labelStyle} />
                 </div>
                 <div style={rowStyle}>
                   <label style={labelStyle}>Description</label>
@@ -1034,9 +1058,9 @@ export default function NewTripPage() {
               </div>
             ))}
 
-            {expenseEntries.length > 0 && (
+            {expenseTotals.size > 0 && (
               <p style={{ fontSize: "0.95rem", color: "#1a56db", fontWeight: "600", marginTop: "0.5rem" }}>
-                Total Expenses: ${totalExpenseCost.toFixed(2)}
+                Total Expenses: {formatCostTotals(expenseTotals)}
               </p>
             )}
           </div>

@@ -2,18 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createUserWithEmailAndPassword } from "firebase/auth";
-import { doc, setDoc, collection } from "firebase/firestore";
-import { auth, db } from "@/lib/firebase";
-
-function generateInviteCode() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
-}
+import { signupAccount } from "@/lib/account-request";
 
 export default function CompanySignupPage() {
   const router = useRouter();
@@ -32,27 +21,7 @@ export default function CompanySignupPage() {
     setLoading(true);
 
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
-
-      const companyRef = doc(collection(db, "companies"));
-      const companyId = companyRef.id;
-      const inviteCode = generateInviteCode();
-
-      await setDoc(companyRef, {
-        name: companyName,
-        inviteCode: inviteCode,
-        ownerId: user.uid,
-        createdAt: new Date().toISOString(),
-      });
-
-      await setDoc(doc(db, "users", user.uid), {
-        name: adminName,
-        email: email,
-        role: "admin",
-        companyId: companyId,
-        createdAt: new Date().toISOString(),
-      });
+      const { inviteCode } = await signupAccount(email, password, { kind: "company", name: adminName, companyName });
 
       // Show the code before navigating away - this is the only time
       // it's shown automatically, so don't skip straight to /admin.

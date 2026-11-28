@@ -6,6 +6,8 @@ import Link from "next/link";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc, deleteDoc, collection, query, where, orderBy, getDocs } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { unitOf, unitLabel } from "@/lib/units";
+import { formatTripDate } from "@/lib/trip-format";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -315,7 +317,7 @@ export default function DashboardPage() {
                     style={{ padding: "1rem 0", borderBottom: "1px solid rgba(255,255,255,0.25)" }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.35rem" }}>
-                      <span style={{ fontWeight: "600", color: "#ffffff", textShadow: "0 1px 4px rgba(0,0,0,0.5)" }}>{trip.date}</span>
+                      <span style={{ fontWeight: "600", color: "#ffffff", textShadow: "0 1px 4px rgba(0,0,0,0.5)" }}>{formatTripDate(trip.date)}</span>
                       <span style={{ fontSize: "0.8rem", padding: "0.2rem 0.6rem", backgroundColor: "rgba(191,219,254,0.9)", color: "#1a3a8f", borderRadius: "12px", textTransform: "capitalize", fontWeight: "600" }}>
                         {trip.status}
                       </span>
@@ -323,9 +325,9 @@ export default function DashboardPage() {
                     <p style={{ fontSize: "0.9rem", color: "#f1f1f1", marginBottom: "0.15rem", textShadow: "0 1px 4px rgba(0,0,0,0.5)" }}>
                       {trip.pickupCustomer || "—"} ({trip.pickupCity || "—"}) → {trip.deliveryCustomer || "—"} ({trip.deliveryCity || "—"})
                     </p>
-                    {trip.totalMiles && (
+                    {trip.totalMiles != null && (
                       <p style={{ fontSize: "0.85rem", color: "#dfe4ea", marginBottom: "0.5rem", textShadow: "0 1px 4px rgba(0,0,0,0.5)" }}>
-                        {trip.totalMiles} miles
+                        {trip.totalMiles} {unitLabel(unitOf(trip))}
                       </p>
                     )}
                     <div style={{ display: "flex", gap: "1rem" }}>
@@ -392,7 +394,7 @@ export default function DashboardPage() {
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span style={{ fontSize: "0.9rem", color: "#ffffff", fontWeight: "600", textShadow: "0 1px 4px rgba(0,0,0,0.5)" }}>
-                        {req.datesRequested} → {req.datesReturned}
+                        {formatTripDate(req.datesRequested)} → {formatTripDate(req.datesReturned)}
                       </span>
                       <span style={{ fontSize: "0.75rem", padding: "0.2rem 0.6rem", borderRadius: "12px", textTransform: "capitalize", fontWeight: "600", backgroundColor: s.bg, color: s.color }}>
                         {req.status}

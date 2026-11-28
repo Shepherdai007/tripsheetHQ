@@ -1,54 +1,51 @@
 import { NextResponse } from "next/server";
-import { initializeApp, getApps, cert } from "firebase-admin/app";
-import { getMessaging } from "firebase-admin/messaging";
+import { adminDb, adminMessaging } from "@/lib/firebase-admin";
+import { authenticatedUser } from "@/lib/server-access";
 
-function getFormattedPrivateKey() {
-  const key = process.env.FIREBASE_PRIVATE_KEY || "";
-  return key.includes("\\n") ? key.replace(/\\n/g, "\n") : key;
-}
-
-let initError = null;
-
-if (!getApps().length) {
-  try {
-    initializeApp({
-      credential: cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: getFormattedPrivateKey(),
-      }),
-    });
-  } catch (err) {
-    initError = err.message;
-    console.error("Firebase Admin init failed:", err.message);
-  }
-}
-
-export async function POST(req) {
-  if (initError) {
-    return NextResponse.json({ error: "Firebase Admin not initialized: " + initError }, { status: 500 });
+export async function POST(request) {
+  const user = await authenticatedUser(request);
+  if (!user) return NextResponse.json({ error: "Sign in to continue." }, { status: 401 });
+  const { messageId } = (await request.json().catch(() => null)) || {};
+  if (typeof messageId !== "string" || !/^[A-Za-z0-9]{20}$/.test(messageId)) {
+    return NextResponse.json({ error: "A saved message is required." }, { status: 400 });
   }
 
+  const users = adminDb.collection("users");
+  const messageRef = adminDb.collection("messages").doc(messageId);
   try {
-    const { token, title, body } = await req.json();
+    const notification = await adminDb.runTransaction(async (transaction) => {
+      const message = (await transaction.get(messageRef)).data();
+      if (message?.senderUid !== user.uid || typeof message.companyId !== "string") return null;
+      const company = (await transaction.get(adminDb.collection("companies").doc(message.companyId))).data();
+      const sender = (await transaction.get(users.doc(user.uid))).data();
+      if (!company || !["trialing", "active"].includes(company.subscriptionStatus) ||
+          sender?.companyId !== message.companyId || sender.role !== message.senderRole) return null;
+      const fromOwner = sender.role === "admin" && company.ownerId === user.uid;
+      const fromDriver = sender.role === "driver" && message.driverId === user.uid;
+      if (!fromOwner && !fromDriver) return null;
+      if (message.pushClaimedAt) return {};
 
-    if (!token || !title || !body) {
-      return NextResponse.json({ error: "Missing token, title, or body." }, { status: 400 });
-    }
+      const recipientId = fromOwner ? message.driverId : company.ownerId;
+      if (typeof recipientId !== "string" || !recipientId) return {};
+      const recipient = (await transaction.get(users.doc(recipientId))).data();
+      if (recipient?.companyId !== message.companyId || recipient.role !== (fromOwner ? "driver" : "admin")) return null;
+      if (!recipient.fcmToken) return {};
 
-    await getMessaging().send({
-      token,
-      notification: { title, body },
-      webpush: {
-        notification: {
-          icon: "/android-chrome-192x192.png",
+      transaction.update(messageRef, { pushClaimedAt: new Date().toISOString() });
+      return {
+        token: recipient.fcmToken,
+        data: {
+          title: fromOwner ? "New dispatch message" : "New driver reply",
+          body: "Open TripSheetHQ to read the message.",
+          url: fromOwner ? "/messages" : "/admin/messages",
         },
-      },
+      };
     });
-
+    if (!notification) return NextResponse.json({ error: "Message unavailable." }, { status: 404 });
+    if (notification.token) await adminMessaging.send(notification);
     return NextResponse.json({ success: true });
-  } catch (err) {
-    console.error("Push send error:", err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (error) {
+    console.error("Push notification could not be sent:", error.code);
+    return NextResponse.json({ error: "Push notification could not be sent." }, { status: 500 });
   }
 }

@@ -1,3 +1,6 @@
+import InstallPrompt from "@/app/install-prompt";
+import NotificationPrompt from "@/app/notification-prompt";
+
 export default function Footer() {
   return (
     <footer
@@ -43,6 +46,10 @@ export default function Footer() {
         >
           Facebook
         </a>
+      </div>
+      <div className="app-footer-actions">
+        <InstallPrompt />
+        <NotificationPrompt />
       </div>
     </footer>
   );

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { accountRequest } from "@/lib/account-request";
 import MessagesNavLink from "@/components/MessagesNavLink";
 import TimeOffNavLink from "@/components/TimeOffNavLink";
 
@@ -66,22 +67,12 @@ export default function AdminBillingPage() {
     setPortalLoading(true);
 
     try {
-      const res = await fetch("/api/create-portal-session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stripeCustomerId: company?.stripeCustomerId }),
-      });
-
-      const data = await res.json();
-
-      if (data.url) {
-        window.location.href = data.url;
-      } else {
-        setError(data.error || "Could not open billing portal.");
-        setPortalLoading(false);
-      }
+      const user = auth.currentUser;
+      if (!user) throw new Error("Sign in to continue.");
+      const { url } = await accountRequest("/api/create-portal-session", user, {});
+      window.location.assign(url);
     } catch (err) {
-      setError("Could not open billing portal. Please try again.");
+      setError(err.message);
       setPortalLoading(false);
     }
   };

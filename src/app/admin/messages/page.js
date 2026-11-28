@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc, collection, query, where, getDocs, addDoc, orderBy, updateDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { notifyMessage } from "@/lib/account-request";
 import BillingGate from "@/components/BillingGate";
 import MessagesNavLink from "@/components/MessagesNavLink";
 import TimeOffNavLink from "@/components/TimeOffNavLink";
@@ -23,6 +24,20 @@ export default function AdminMessagesPage() {
   const [sentMessages, setSentMessages] = useState([]);
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
+
+  const loadSentMessages = useCallback(async (companyId) => {
+    try {
+      const msgQuery = query(
+        collection(db, "messages"),
+        where("companyId", "==", companyId),
+        orderBy("createdAt", "desc")
+      );
+      const msgSnap = await getDocs(msgQuery);
+      setSentMessages(msgSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    } catch (err) {
+      console.error("Error loading messages:", err);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -56,27 +71,11 @@ export default function AdminMessagesPage() {
     });
 
     return () => unsubscribe();
-  }, [router]);
+  }, [router, loadSentMessages]);
 
   const handleLogout = async () => {
     await signOut(auth);
     router.push("/login");
-  };
-
-  const loadSentMessages = async (companyIdParam) => {
-    try {
-      const cId = companyIdParam || myCompanyId;
-      const msgQuery = query(
-        collection(db, "messages"),
-        where("companyId", "==", cId),
-        orderBy("createdAt", "desc")
-      );
-      const msgSnap = await getDocs(msgQuery);
-      const msgList = msgSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setSentMessages(msgList);
-    } catch (err) {
-      console.error("Error loading messages:", err);
-    }
   };
 
   // Clicking "New" on a driver's reply jumps you to the composer with
@@ -115,40 +114,26 @@ export default function AdminMessagesPage() {
 
     setSending(true);
     try {
+      const user = auth.currentUser;
+      if (!user) throw new Error("Sign in to continue.");
       const driverInfo = drivers.find((d) => d.id === selectedDriver);
 
-      await addDoc(collection(db, "messages"), {
+      const savedMessage = await addDoc(collection(db, "messages"), {
         driverId: selectedDriver,
         driverName: driverInfo?.name || "",
         companyId: myCompanyId,
         text: messageText.trim(),
         senderRole: "admin",
+        senderUid: user.uid,
         createdAt: new Date().toISOString(),
       });
 
-      // Push a notification to the driver's device if they've enabled them.
-      // This is best-effort - if it fails (no token, device unreachable, etc.)
-      // the message itself has already been saved, so we don't block on it.
-      if (driverInfo?.fcmToken) {
-        try {
-          await fetch("/api/send-notification", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              token: driverInfo.fcmToken,
-              title: "New message",
-              body: messageText.trim(),
-            }),
-          });
-        } catch (notifyErr) {
-          console.error("Push notification failed:", notifyErr);
-        }
-      }
+      await notifyMessage(user, savedMessage.id);
 
       setMessage(`Message sent to ${driverInfo?.name || "driver"}.`);
       setMessageText("");
       setSelectedDriver("");
-      await loadSentMessages();
+      await loadSentMessages(myCompanyId);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -279,6 +264,7 @@ export default function AdminMessagesPage() {
               <div style={{ marginBottom: "1.5rem" }}>
                 <label style={labelStyle}>Message</label>
                 <textarea
+                  maxLength={4000}
                   ref={textareaRef}
                   value={messageText}
                   onChange={(e) => setMessageText(e.target.value)}

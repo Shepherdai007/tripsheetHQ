@@ -5,6 +5,8 @@ import { useRouter, useParams } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { unitOf, unitLabel } from "@/lib/units";
+import { formatAmount, formatCostTotals, formatTripDate, fuelUnits, tripCostTotals } from "@/lib/trip-format";
 
 export default function AdminTripDetailPage() {
   const router = useRouter();
@@ -94,7 +96,7 @@ export default function AdminTripDetailPage() {
           </button>
 
           <h1 style={{ fontSize: "1.6rem", fontWeight: "bold", color: "#ffffff", textShadow: "0 2px 8px rgba(0,0,0,0.5)", margin: 0 }}>
-            Trip Detail — {trip.date}
+            Trip Detail — {formatTripDate(trip.date)}
           </h1>
         </div>
       </div>
@@ -122,17 +124,17 @@ export default function AdminTripDetailPage() {
           <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>Mileage</h2>
           <p style={labelStyle}>Start / End Odometer</p>
           <p style={valueStyle}>{trip.startOdometer ?? "—"} / {trip.endOdometer ?? "—"}</p>
-          <p style={labelStyle}>Total Miles</p>
-          <p style={valueStyle}>{trip.totalMiles ?? "—"}</p>
+          <p style={labelStyle}>Total Distance</p>
+          <p style={valueStyle}>{trip.totalMiles != null ? `${trip.totalMiles} ${unitLabel(unitOf(trip))}` : "—"}</p>
         </div>
 
         {trip.jurisdictionSummary && trip.jurisdictionSummary.length > 0 && (
           <div style={sectionStyle}>
-            <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>Jurisdiction Summary (IFTA)</h2>
+            <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>Distance by Jurisdiction</h2>
             {trip.jurisdictionSummary.map((j, i) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "0.4rem 0", borderBottom: "1px solid #f0f0f0" }}>
                 <span style={{ fontSize: "0.9rem" }}>{j.jurisdiction}</span>
-                <span style={{ fontSize: "0.9rem", fontWeight: "600" }}>{j.miles} miles</span>
+                <span style={{ fontSize: "0.9rem", fontWeight: "600" }}>{j.miles} {unitLabel(unitOf(trip))}</span>
               </div>
             ))}
           </div>
@@ -143,7 +145,7 @@ export default function AdminTripDetailPage() {
             <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>Border Crossings</h2>
             {trip.borderCrossings.map((c, i) => (
               <div key={i} style={{ padding: "0.5rem 0", borderBottom: "1px solid #f0f0f0", fontSize: "0.9rem" }}>
-                {c.direction} → {c.jurisdiction} at odometer {c.odometer}
+                {c.direction && `${c.direction} → `}{c.jurisdiction}{c.odometer != null && ` at odometer ${c.odometer} ${unitOf(trip)}`}
               </div>
             ))}
           </div>
@@ -151,14 +153,14 @@ export default function AdminTripDetailPage() {
 
         <div style={sectionStyle}>
           <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>
-            Fuel Purchases — Total: ${(trip.totalFuelCost || 0).toFixed(2)}
+            Fuel Purchases — Total: {formatCostTotals(tripCostTotals([trip], "fuel"))}
           </h2>
           {(!trip.fuelEntries || trip.fuelEntries.length === 0) ? (
             <p style={{ color: "#999", fontSize: "0.9rem" }}>None</p>
           ) : (
             trip.fuelEntries.map((f, i) => (
               <div key={i} style={{ padding: "0.75rem 0", borderBottom: "1px solid #f0f0f0" }}>
-                <p style={{ fontSize: "0.9rem" }}>{f.location || "—"} | Qty: {f.quantity ?? "—"} | ${(f.cost || 0).toFixed(2)}</p>
+                <p style={{ fontSize: "0.9rem" }}>{f.location || "—"} | Qty: {f.quantity ?? "—"}{f.quantity != null && fuelUnits[f.quantityUnit] && ` ${fuelUnits[f.quantityUnit]}`} | {formatAmount(f.cost, f.currency)}</p>
                 {f.receiptUrl && (
                   <a href={f.receiptUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#1a56db", fontSize: "0.85rem", fontWeight: "600" }}>
                     View Receipt
@@ -171,14 +173,14 @@ export default function AdminTripDetailPage() {
 
         <div style={sectionStyle}>
           <h2 style={{ fontSize: "1rem", fontWeight: "600", marginBottom: "1rem", color: "#1a1a1a" }}>
-            Expenses — Total: ${(trip.totalExpenseCost || 0).toFixed(2)}
+            Expenses — Total: {formatCostTotals(tripCostTotals([trip], "expense"))}
           </h2>
           {(!trip.expenseEntries || trip.expenseEntries.length === 0) ? (
             <p style={{ color: "#999", fontSize: "0.9rem" }}>None</p>
           ) : (
             trip.expenseEntries.map((exp, i) => (
               <div key={i} style={{ padding: "0.75rem 0", borderBottom: "1px solid #f0f0f0" }}>
-                <p style={{ fontSize: "0.9rem" }}>{exp.category} - {exp.description || ""} | ${(exp.amount || 0).toFixed(2)}</p>
+                <p style={{ fontSize: "0.9rem" }}>{exp.category} - {exp.description || ""} | {formatAmount(exp.amount, exp.currency)}</p>
                 {exp.receiptUrl && (
                   <a href={exp.receiptUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#1a56db", fontSize: "0.85rem", fontWeight: "600" }}>
                     View Receipt

@@ -1,83 +1,99 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import { getToken } from "firebase/messaging";
-import { doc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { auth, db, getMessagingInstance } from "@/lib/firebase";
 
 const VAPID_KEY = "BA7YmN8wqswX2G9RBU-61vluOJTZavDDpIpI2Dskzb1g4MKnDFbSfvO8x5m8E0I-ka23aoYcvi19p4gPaOHR4wE";
 
+function storedToken(user) {
+  try {
+    return localStorage.getItem(`tripsheethq-notifications-${user.uid}`);
+  } catch {
+    return null;
+  }
+}
+
+async function registerNotifications(user, messaging, previousToken) {
+  const profile = doc(db, "users", user.uid);
+  const snapshot = await getDoc(profile);
+  if (auth.currentUser !== user || (previousToken && snapshot.data()?.fcmToken !== previousToken)) return false;
+
+  // Firebase's default messaging scope is separate from the offline worker at /.
+  const token = await getToken(messaging, { vapidKey: VAPID_KEY });
+  if (!token) throw new Error("Firebase did not return a notification token");
+  if (auth.currentUser !== user) return false;
+  if (snapshot.data()?.fcmToken !== token) {
+    await updateDoc(profile, { fcmToken: token, fcmTokenUpdatedAt: new Date().toISOString() });
+  }
+  try {
+    localStorage.setItem(`tripsheethq-notifications-${user.uid}`, token);
+  } catch { /* Storage can be disabled. */ }
+  return true;
+}
+
 export default function NotificationPrompt() {
-  const [visible, setVisible] = useState(false);
+  const [target, setTarget] = useState(null);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const check = async () => {
-      if (typeof window === "undefined" || !("Notification" in window)) return;
-      if (Notification.permission === "default") {
-        setVisible(true);
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setTarget(null);
+      setStatus("");
+      setBusy(false);
+      if (!user || !("Notification" in window)) return;
+      const messaging = await getMessagingInstance();
+      if (!active || auth.currentUser !== user || !messaging) return;
+      setTarget({ user, messaging });
+      const previousToken = storedToken(user);
+      if (Notification.permission !== "granted" || !previousToken) return;
+
+      setBusy(true);
+      try {
+        const enabled = await registerNotifications(user, messaging, previousToken);
+        if (enabled && active && auth.currentUser === user) setStatus("Notifications are on.");
+      } catch (error) {
+        console.error("Notification setup failed:", error);
+      } finally {
+        if (active && auth.currentUser === user) setBusy(false);
       }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
     };
-    check();
   }, []);
 
-  const enableNotifications = async () => {
-    setVisible(false);
+  const enable = async () => {
+    const { user, messaging } = target;
+    setBusy(true);
     try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") return;
-
-      const messaging = await getMessagingInstance();
-      if (!messaging) return;
-
-      const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
-
-      const token = await getToken(messaging, {
-        vapidKey: VAPID_KEY,
-        serviceWorkerRegistration: registration,
-      });
-
-      if (token && auth.currentUser) {
-        await updateDoc(doc(db, "users", auth.currentUser.uid), {
-          fcmToken: token,
-          fcmTokenUpdatedAt: new Date().toISOString(),
-        });
+      const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+      if (auth.currentUser !== user) return;
+      if (permission === "granted") {
+        if (await registerNotifications(user, messaging)) setStatus("Notifications are on.");
+      } else if (permission === "denied") {
+        setStatus("Allow notifications for TripSheetHQ in your device or browser settings, then try again.");
       }
-    } catch (err) {
-      console.error("Notification setup failed:", err);
+    } catch (error) {
+      if (auth.currentUser === user) setStatus("Could not enable notifications. Try again when you have a connection.");
+      console.error("Notification setup failed:", error);
+    } finally {
+      if (auth.currentUser === user) setBusy(false);
     }
   };
 
-  const dismiss = () => setVisible(false);
-
-  if (!visible) return null;
-
+  if (!target) return null;
   return (
-    <div style={{
-      position: "fixed",
-      bottom: 16,
-      left: 16,
-      right: 16,
-      maxWidth: 420,
-      margin: "0 auto",
-      background: "#0b1220",
-      color: "#fff",
-      borderRadius: 12,
-      padding: "14px 16px",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 12,
-      boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
-      zIndex: 9999,
-    }}>
-      <div>
-        <div style={{ fontWeight: 600 }}>Turn on notifications</div>
-        <div style={{ fontSize: 13, opacity: 0.8 }}>Get notified instantly when dispatch sends a message.</div>
-      </div>
-      <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-        <button onClick={dismiss} style={{ background: "transparent", color: "#fff", border: "none", padding: "8px 10px" }}>Not now</button>
-        <button onClick={enableNotifications} style={{ background: "#f5c400", color: "#0b1220", fontWeight: 700, border: "none", borderRadius: 8, padding: "8px 14px" }}>Allow</button>
-      </div>
-    </div>
+    <>
+      {status !== "Notifications are on." && (
+        <button type="button" onClick={enable} disabled={busy}>Enable notifications</button>
+      )}
+      <span role="status">{status}</span>
+    </>
   );
 }

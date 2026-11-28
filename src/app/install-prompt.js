@@ -1,133 +1,91 @@
 "use client";
-import { useEffect, useState } from "react";
 
-function isStandalone() {
-  if (typeof window === "undefined") return false;
-  return (
-    window.matchMedia?.("(display-mode: standalone)").matches ||
-    window.navigator.standalone === true
-  );
+import { useEffect, useRef, useState } from "react";
+
+const instructions = {
+  en: {
+    title: "Install TripSheetHQ",
+    ios: "In Safari, open the Share menu and tap Add to Home Screen. If you see Open as Web App, turn it on, then tap Add.",
+    android: "Open your browser menu and look for Install app or Add to Home screen.",
+    desktop: "Look for an install icon in the address bar or an Install app option in your browser menu.",
+    installed: "TripSheetHQ is open as an installed app.",
+    close: "Close",
+  },
+  fr: {
+    title: "Installer TripSheetHQ",
+    ios: "Dans Safari, ouvrez le menu Partager et touchez Sur l’écran d’accueil. Si l’option Ouvrir comme app web s’affiche, activez-la, puis touchez Ajouter.",
+    android: "Ouvrez le menu du navigateur et cherchez Installer l’application ou Ajouter à l’écran d’accueil.",
+    desktop: "Cherchez l’icône d’installation dans la barre d’adresse ou l’option Installer l’application dans le menu du navigateur.",
+    installed: "TripSheetHQ est ouvert en tant qu’application installée.",
+    close: "Fermer",
+  },
+  es: {
+    title: "Instalar TripSheetHQ",
+    ios: "En Safari, abre el menú Compartir y toca Añadir a pantalla de inicio. Si aparece Abrir como app web, activa la opción y toca Añadir.",
+    android: "Abre el menú del navegador y busca Instalar aplicación o Añadir a la pantalla de inicio.",
+    desktop: "Busca el icono de instalación en la barra de direcciones o la opción Instalar aplicación en el menú del navegador.",
+    installed: "TripSheetHQ está abierto como aplicación instalada.",
+    close: "Cerrar",
+  },
+};
+
+function installMode() {
+  if (navigator.standalone || window.matchMedia("(display-mode: standalone)").matches) return "installed";
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) return "ios";
+  return /Android/i.test(navigator.userAgent) ? "android" : "desktop";
 }
 
 export default function InstallPrompt() {
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [visible, setVisible] = useState(false);
-  const [fallbackVisible, setFallbackVisible] = useState(false);
+  const nativePrompt = useRef(null);
+  const dialog = useRef(null);
+  const [help, setHelp] = useState({ language: "en", mode: "desktop" });
 
   useEffect(() => {
-    if (isStandalone()) return; // already installed - never show anything
-
-    const handler = (e) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-      setVisible(true);
+    const capturePrompt = (event) => {
+      event.preventDefault();
+      nativePrompt.current = event;
     };
-    window.addEventListener("beforeinstallprompt", handler);
-
-    // If the native prompt hasn't fired after a few seconds, fall back
-    // to a manual instructions banner - Chrome's engagement heuristics
-    // can suppress the native event even for people who haven't
-    // installed yet, so this makes sure nobody gets stuck with no
-    // guidance at all.
-    const fallbackTimer = setTimeout(() => {
-      setDeferredPrompt((current) => {
-        if (!current) {
-          const dismissed = localStorage.getItem("install-fallback-dismissed");
-          if (!dismissed) setFallbackVisible(true);
-        }
-        return current;
-      });
-    }, 4000);
-
+    const clearPrompt = () => { nativePrompt.current = null; };
+    window.addEventListener("beforeinstallprompt", capturePrompt);
+    window.addEventListener("appinstalled", clearPrompt);
     return () => {
-      window.removeEventListener("beforeinstallprompt", handler);
-      clearTimeout(fallbackTimer);
+      window.removeEventListener("beforeinstallprompt", capturePrompt);
+      window.removeEventListener("appinstalled", clearPrompt);
     };
   }, []);
 
-  const install = async () => {
-    setVisible(false);
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
+  const openInstall = async () => {
+    const mode = installMode();
+    if (nativePrompt.current && mode !== "installed") {
+      const prompt = nativePrompt.current;
+      nativePrompt.current = null;
+      try {
+        await prompt.prompt();
+        return;
+      } catch {
+        // Show manual steps if the browser can no longer open its prompt.
+      }
+    }
+    const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
+    const language = languages
+      .map((locale) => locale?.split("-")[0].toLowerCase())
+      .find((code) => Object.hasOwn(instructions, code)) || "en";
+    setHelp({ language, mode });
+    dialog.current.showModal();
   };
 
-  const dismissFallback = () => {
-    localStorage.setItem("install-fallback-dismissed", "1");
-    setFallbackVisible(false);
-  };
-
-  // Native one-tap install banner (preferred - shows when Chrome offers it)
-  if (visible) {
-    return (
-      <div style={{
-        position: "fixed",
-        bottom: 16,
-        left: 16,
-        right: 16,
-        maxWidth: 420,
-        margin: "0 auto",
-        background: "#0b1220",
-        color: "#fff",
-        borderRadius: 12,
-        padding: "14px 16px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
-        zIndex: 9999,
-      }}>
-        <div>
-          <div style={{ fontWeight: 600 }}>Install TripsheetHQ</div>
-          <div style={{ fontSize: 13, opacity: 0.8 }}>Add it to your home screen for quick access.</div>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-          <button onClick={() => setVisible(false)} style={{ background: "transparent", color: "#fff", border: "none", padding: "8px 10px" }}>Later</button>
-          <button onClick={install} style={{ background: "#f5c400", color: "#0b1220", fontWeight: 700, border: "none", borderRadius: 8, padding: "8px 14px" }}>Install</button>
-        </div>
-      </div>
-    );
-  }
-
-  // Manual fallback banner - shown when the native prompt didn't fire,
-  // with written steps so nobody is left without guidance.
-  if (fallbackVisible) {
-    return (
-      <div style={{
-        position: "fixed",
-        bottom: 16,
-        left: 16,
-        right: 16,
-        maxWidth: 420,
-        margin: "0 auto",
-        background: "#0b1220",
-        color: "#fff",
-        borderRadius: 12,
-        padding: "14px 16px",
-        boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
-        zIndex: 9999,
-      }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 600, marginBottom: 6 }}>Install TripsheetHQ</div>
-            <div style={{ fontSize: 13, opacity: 0.9, lineHeight: 1.5 }}>
-              Tap the <strong>⋮</strong> menu (top right of Chrome), then
-              <strong> "Install app"</strong> or <strong>"Add to Home screen"</strong>.
-            </div>
-          </div>
-          <button
-            onClick={dismissFallback}
-            style={{ background: "transparent", color: "#fff", border: "none", fontSize: 18, lineHeight: 1, padding: 4, flexShrink: 0 }}
-            aria-label="Dismiss"
-          >
-            ✕
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return null;
+  const copy = instructions[help.language];
+  return (
+    <>
+      <button type="button" onClick={openInstall}>Install app</button>
+      <dialog ref={dialog} className="install-dialog" aria-labelledby="install-title" lang={help.language}>
+        <h2 id="install-title">{copy.title}</h2>
+        <p>{copy[help.mode]}</p>
+        <form method="dialog">
+          <button type="submit">{copy.close}</button>
+        </form>
+      </dialog>
+    </>
+  );
 }

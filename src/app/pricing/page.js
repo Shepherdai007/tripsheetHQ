@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { doc, getDoc } from "firebase/firestore";
-import { auth, db } from "@/lib/firebase";
+import { auth } from "@/lib/firebase";
+import { accountRequest } from "@/lib/account-request";
 
 const PLANS = [
   {
@@ -13,7 +13,6 @@ const PLANS = [
     period: "CAD / month",
     description: "Up to 3 drivers",
     features: ["Up to 3 drivers", "Trip logging & fuel tracking", "Receipt uploads", "Basic support"],
-    priceId: "price_1UAEx83OTOyp0aV0xhhzqPp5",
   },
   {
     id: "growth",
@@ -22,7 +21,6 @@ const PLANS = [
     period: "CAD / month",
     description: "Up to 10 drivers",
     features: ["Up to 10 drivers", "Everything in Starter", "ACI/ACE document upload", "Dispatch messaging", "Priority support"],
-    priceId: "price_1UAEyl3OTOyp0aV0XMm8JTyR",
     highlighted: true,
   },
   {
@@ -32,7 +30,6 @@ const PLANS = [
     period: "CAD / month",
     description: "Unlimited drivers",
     features: ["Unlimited drivers", "Everything in Growth", "Custom branding", "Priority support"],
-    priceId: "price_1UAEzL3OTOyp0aV0PxyHYBcx",
   },
 ];
 
@@ -41,7 +38,7 @@ export default function PricingPage() {
   const [loadingPlan, setLoadingPlan] = useState(null);
   const [error, setError] = useState("");
 
-  const handleSelectPlan = async (priceId, planId) => {
+  const handleSelectPlan = async (planId) => {
     setError("");
     setLoadingPlan(planId);
 
@@ -51,32 +48,11 @@ export default function PricingPage() {
       return;
     }
 
-    const userDoc = await getDoc(doc(db, "users", user.uid));
-    if (!userDoc.exists() || userDoc.data().role !== "admin") {
-      setError("Only company admins can manage billing. Please log in as an admin.");
-      setLoadingPlan(null);
-      return;
-    }
-
-    const companyId = userDoc.data().companyId;
-
     try {
-      const res = await fetch("/api/create-checkout-session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ priceId, companyId, userId: user.uid }),
-      });
-
-      const data = await res.json();
-
-      if (data.url) {
-        window.location.href = data.url;
-      } else {
-        setError(data.error || "Something went wrong. Please try again.");
-        setLoadingPlan(null);
-      }
+      const { url } = await accountRequest("/api/create-checkout-session", user, { plan: planId });
+      window.location.assign(url);
     } catch (err) {
-      setError("Something went wrong. Please try again.");
+      setError(err.message);
       setLoadingPlan(null);
     }
   };
@@ -165,7 +141,7 @@ export default function PricingPage() {
               </ul>
 
               <button
-                onClick={() => handleSelectPlan(plan.priceId, plan.id)}
+                onClick={() => handleSelectPlan(plan.id)}
                 disabled={loadingPlan !== null}
                 style={{
                   width: "100%",

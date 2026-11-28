@@ -6,6 +6,7 @@ import { onAuthStateChanged, signOut } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { auth, db } from "@/lib/firebase";
+import { accountRequest } from "@/lib/account-request";
 import MessagesNavLink from "@/components/MessagesNavLink";
 import TimeOffNavLink from "@/components/TimeOffNavLink";
 
@@ -21,6 +22,9 @@ export default function BrandingPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [inviteError, setInviteError] = useState("");
+  const [creatingInvite, setCreatingInvite] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -62,6 +66,21 @@ export default function BrandingPage() {
     if (!file) return;
     setLogoFile(file);
     setLogoPreview(URL.createObjectURL(file));
+  };
+
+  const replaceInvite = async () => {
+    const user = auth.currentUser;
+    if (!user || !window.confirm("Replace the company invite code? The previous code will stop working.")) return;
+    setCreatingInvite(true);
+    setInviteError("");
+    try {
+      const { inviteCode: code } = await accountRequest("/api/company-invite", user, {});
+      setInviteCode(code);
+    } catch (err) {
+      setInviteError(err.message);
+    } finally {
+      setCreatingInvite(false);
+    }
   };
 
   const handleSave = async (e) => {
@@ -269,6 +288,51 @@ export default function BrandingPage() {
               {saving ? "Saving..." : "Save Branding"}
             </button>
           </form>
+          <section style={{ marginTop: "1.5rem", borderTop: "1px solid #6b7280", paddingTop: "1rem", color: "white" }}>
+            <h2 style={{ fontWeight: 600 }}>Driver invite code</h2>
+            <p style={{ margin: "0.5rem 0" }}>Share the current code only with drivers you want to join your company.</p>
+            <button
+              type="button"
+              onClick={replaceInvite}
+              disabled={creatingInvite}
+              style={{
+                width: "100%",
+                minHeight: "44px",
+                padding: "0.6rem 1rem",
+                border: "1px solid #cbd5e1",
+                borderRadius: "4px",
+                backgroundColor: creatingInvite ? "#e2e8f0" : "#ffffff",
+                color: creatingInvite ? "#334155" : "#0f172a",
+                fontWeight: 600,
+                cursor: creatingInvite ? "wait" : "pointer",
+              }}
+            >
+              {creatingInvite ? "Creating code…" : "Generate a new invite code"}
+            </button>
+            <div aria-live="polite">
+              {inviteCode && (
+                <p style={{ marginTop: "0.75rem" }}>
+                  New code
+                  <code style={{
+                    display: "block",
+                    marginTop: "0.25rem",
+                    padding: "0.6rem 0.75rem",
+                    borderRadius: "4px",
+                    backgroundColor: "#0f172a",
+                    color: "#ffffff",
+                    fontSize: "1.1rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.08em",
+                    overflowWrap: "anywhere",
+                    userSelect: "all",
+                  }}>
+                    {inviteCode}
+                  </code>
+                </p>
+              )}
+              {inviteError && <p style={{ marginTop: "0.5rem" }}>{inviteError}</p>}
+            </div>
+          </section>
         </div>
       </div>
     </div>

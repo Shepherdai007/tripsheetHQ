@@ -1,9 +1,7 @@
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Footer from "@/components/Footer";
-import InstallPrompt from "./install-prompt";
 import SWRegister from "./sw-register";
-import NotificationPrompt from "./notification-prompt";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -21,6 +19,10 @@ export const metadata = {
   // This was missing entirely - without it, Chrome has no way to know
   // the site is installable, so the native install prompt never fires.
   manifest: "/site.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "TripSheetHQ",
+  },
   icons: {
     icon: [
       { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
@@ -58,6 +60,7 @@ export const metadata = {
 
 export const viewport = {
   themeColor: "#0b1220",
+  viewportFit: "cover",
 };
 
 const organizationSchema = {
@@ -85,17 +88,11 @@ export default function RootLayout({ children }) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
         />
       </head>
-      <body className="min-h-full flex flex-col">
-        {/* Registers the service worker - required for the native
-            install prompt to reliably fire */}
+      <body className="min-h-full flex flex-col safe-area">
         <SWRegister />
 
         <div style={{ flex: 1 }}>{children}</div>
         <Footer />
-
-        {/* Install + notification prompts, site-wide */}
-        <InstallPrompt />
-        <NotificationPrompt />
       </body>
     </html>
   );
